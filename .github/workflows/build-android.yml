@@ -56,11 +56,18 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          if [ "$OUT" = "release" ]; then
-            gh release create "v$VN" dist/SnapCht.apk "dist/SnapCht-v$VN-$OUT.apk" --title "SnapCht v$VN" --notes "Dibina automatik (ditandatangani)." --latest
-          else
-            gh release create "v$VN-debug" "dist/SnapCht-v$VN-$OUT.apk" --title "SnapCht v$VN (debug)" --notes "Debug: kunci berbeza setiap binaan, jadi TIDAK boleh dikemas kini ke atas versi lain. Untuk kemas kini automatik, tambah rahsia kunci." --prerelease
-          fi
+          # GitHub kadang-kadang memberi HTTP 500: cuba semula sehingga 4 kali
+          for i in 1 2 3 4; do
+            if [ "$OUT" = "release" ]; then
+              gh release create "v$VN" dist/SnapCht.apk "dist/SnapCht-v$VN-$OUT.apk" --title "SnapCht v$VN" --notes "Dibina automatik (ditandatangani)." --latest && exit 0
+            else
+              gh release create "v$VN-debug" "dist/SnapCht-v$VN-$OUT.apk" --title "SnapCht v$VN (debug)" --notes "Debug: kunci berbeza setiap binaan, jadi TIDAK boleh dikemas kini ke atas versi lain. Untuk kemas kini automatik, tambah rahsia kunci." --prerelease && exit 0
+            fi
+            echo "Percubaan $i gagal, cuba lagi..."; sleep 15
+            gh release delete "v$VN" --yes --cleanup-tag 2>/dev/null || true
+            gh release delete "v$VN-debug" --yes --cleanup-tag 2>/dev/null || true
+          done
+          exit 1
       - name: Kemas kini app/version.json (hanya binaan ditandatangani)
         if: env.OUT == 'release'
         working-directory: .
