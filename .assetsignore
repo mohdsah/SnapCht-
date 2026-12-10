@@ -1,0 +1,9 @@
+wrangler.jsonc
+.assetsignore
+netlify.toml
+README.md
+ADMIN_V15_NOTA.md
+.git
+node_modules
+.wrangler
+*.sql

@@ -12,10 +12,10 @@ STEP 2 — Enable Auth
 1. Supabase → Authentication → Settings
 2. Enable "Anonymous sign-ins" (ON)
 
-STEP 3 — Deploy to Netlify
-1. Open netlify.com/drop
-2. Drag THIS FOLDER to the browser
-3. Get your live URL!
+STEP 3 — Deploy to Cloudflare Workers (static assets)
+1. Cloudflare dashboard → Workers & Pages → Create → Import a repository → mohdsah/SnapCht-
+2. Build command: (kosong)  Deploy command: npx wrangler deploy
+3. Selepas siap, tambah URL baharu di Supabase → Authentication → URL Configuration
 
 ═══════════════════════════════════
 NEW FEATURES in V3.1
