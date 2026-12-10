@@ -56,18 +56,21 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          # GitHub kadang-kadang memberi HTTP 500: cuba semula sehingga 4 kali
-          for i in 1 2 3 4; do
-            if [ "$OUT" = "release" ]; then
-              gh release create "v$VN" dist/SnapCht.apk "dist/SnapCht-v$VN-$OUT.apk" --title "SnapCht v$VN" --notes "Dibina automatik (ditandatangani)." --latest && exit 0
-            else
-              gh release create "v$VN-debug" "dist/SnapCht-v$VN-$OUT.apk" --title "SnapCht v$VN (debug)" --notes "Debug: kunci berbeza setiap binaan, jadi TIDAK boleh dikemas kini ke atas versi lain. Untuk kemas kini automatik, tambah rahsia kunci." --prerelease && exit 0
-            fi
-            echo "Percubaan $i gagal, cuba lagi..."; sleep 15
-            gh release delete "v$VN" --yes --cleanup-tag 2>/dev/null || true
-            gh release delete "v$VN-debug" --yes --cleanup-tag 2>/dev/null || true
+          R=${{ github.repository }}
+          # Bersihkan sisa terbitan gagal (tanpa fail APK) berserta tag-nya
+          gh api "repos/$R/releases?per_page=100" --jq '.[]|select((.assets|length)==0)|"\(.id) \(.tag_name)"' | while read id tag; do
+            gh api -X DELETE "repos/$R/releases/$id" || true
+            gh api -X DELETE "repos/$R/git/refs/tags/$tag" || true
           done
-          exit 1
+          # Cipta terbitan dahulu (tanpa fail), kemudian muat naik APK; cuba semula jika GitHub beri ralat sementara
+          if [ "$OUT" = "release" ]; then TAG="v$VN"; EXTRA=""; TITLE="SnapCht v$VN"; NOTES="Dibina automatik (ditandatangani)."; else TAG="v$VN-debug"; EXTRA="--prerelease"; TITLE="SnapCht v$VN (debug)"; NOTES="Debug: kunci berbeza setiap binaan, jadi tidak boleh dikemas kini. Tambah rahsia kunci untuk kemas kini automatik."; fi
+          ok=0
+          for i in 1 2 3 4; do
+            gh release view "$TAG" >/dev/null 2>&1 || gh release create "$TAG" --title "$TITLE" --notes "$NOTES" $EXTRA || true
+            if gh release upload "$TAG" dist/SnapCht.apk "dist/SnapCht-v$VN-$OUT.apk" --clobber; then ok=1; break; fi
+            echo "Percubaan $i gagal, cuba lagi..."; sleep 20
+          done
+          [ "$ok" = 1 ] || exit 1
       - name: Kemas kini app/version.json (hanya binaan ditandatangani)
         if: env.OUT == 'release'
         working-directory: .
