@@ -207,12 +207,18 @@ function sanitizeSearch(s) {
 const root = document.getElementById('adminRoot');
 const PAGE = 30;
 let currentTab = 'stats';
-const F = { videos: { q: '', sort: 'created_at', hidden: false }, comments: { q: '' }, users: { q: '', f: '' } };
+const F = { reports: { st: 'pending' }, videos: { q: '', sort: 'created_at', hidden: false }, comments: { q: '' }, users: { q: '', f: '' } };
 const body = () => document.getElementById('adminBody');
 const box = () => document.getElementById('listBox');
 const fmt = (d) => new Date(d).toLocaleString();
+// Tindakan penting (sekat, peranan, laporan, sembunyi, padam komen/akaun/video) dilog OLEH SERVER.
+// admin_log hanya untuk tindakan yang masih terus dari klien; pelaku & peranan dicop oleh server.
 const logAction = (action, target, detail) =>
-    sb.from('admin_logs').insert({ action, target: target || null, detail: detail || null });
+    sb.rpc('admin_log', { p_action: action, p_target: target || null, p_detail: detail || null }).then(() => {}, () => {});
+const ROLE_RANK = { user: 0, moderator: 1, admin: 2, super_admin: 3 };
+const ROLE_LABEL = { moderator: 'moderator', admin: 'admin', super_admin: 'super admin' };
+const isAdminRole = () => ROLE_RANK[state.profile?.role] >= 2;
+const isSuper = () => state.profile?.role === 'super_admin';
 
 function showLogin(msg = '') {
     root.innerHTML = `<div class="auth-card" style="margin:8vh auto;">
@@ -236,18 +242,18 @@ async function boot() {
     const { data: { session } } = await sb.auth.getSession();
     if (!session) return showLogin();
     const { data: p } = await sb.from('profiles').select('username, role').eq('id', session.user.id).maybeSingle();
-    if (p?.role !== 'admin') { await sb.auth.signOut(); return showLogin('Akaun ini bukan admin.'); }
+    if (!p || !(p.role in ROLE_RANK) || ROLE_RANK[p.role] < 1) { await sb.auth.signOut(); return showLogin('Akaun ini bukan staf.'); }
     state.currentUser = session.user; state.profile = p;
     showApp();
 }
 
 function showApp() {
     root.innerHTML = `
-        <div class="adm-bar"><h2>🛡️ Panel Admin</h2>
+        <div class="adm-bar"><h2>🛡️ Panel ${escapeHtml(ROLE_LABEL[state.profile.role] || 'Staf')}</h2>
             <span style="color:var(--muted);font-size:.8rem;">@${escapeHtml(state.profile.username)}</span>
             <a class="btn-secondary" href="index.html">Laman Utama</a>
             <button class="btn-danger" id="admOut">Log Keluar</button></div>
-        <div class="adm-tabs">${Object.entries(TABS).map(([k, t]) => `<button data-tab="${k}">${t.label}</button>`).join('')}</div>
+        <div class="adm-tabs">${Object.entries(TABS).filter(([, t]) => ROLE_RANK[state.profile.role] >= (t.min || 1)).map(([k, t]) => `<button data-tab="${k}">${t.label}</button>`).join('')}</div>
         <div id="adminBody"></div>`;
     document.getElementById('admOut').onclick = async () => { await sb.auth.signOut(); location.reload(); };
     root.querySelectorAll('[data-tab]').forEach(b => b.onclick = () => loadTab(b.dataset.tab));
@@ -294,11 +300,11 @@ const count = async (table, f) => { let q = sb.from(table).select('id', { count:
 async function listStats() {
     box().innerHTML = '<div class="empty-state">Memuatkan...</div>';
     const [u, v, h, c, r, b, a] = await Promise.all([count('profiles'), count('videos'), count('videos', q => q.eq('hidden', true)),
-        count('comments'), count('reports'), count('profiles', q => q.eq('banned', true)), count('profiles', q => q.eq('role', 'admin'))]);
+        count('comments'), count('reports'), count('profiles', q => q.eq('banned', true)), count('profiles', q => q.in('role', ['moderator', 'admin', 'super_admin']))]);
     const [top, newest] = await Promise.all([
         sb.from('videos').select('id, username, description, views, likes').order('views', { ascending: false }).limit(5),
         sb.from('profiles').select('username, display_name, created_at').order('created_at', { ascending: false }).limit(5)]);
-    box().innerHTML = `<div class="adm-grid">${[['Pengguna', u], ['Video', v], ['Disembunyikan', h], ['Komen', c], ['Laporan', r], ['Disekat', b], ['Admin', a]]
+    box().innerHTML = `<div class="adm-grid">${[['Pengguna', u], ['Video', v], ['Disembunyikan', h], ['Komen', c], ['Laporan', r], ['Disekat', b], ['Staf', a]]
         .map(([k, n]) => `<div class="adm-stat"><b>${n}</b>${k}</div>`).join('')}</div>
         <h3 style="margin:18px 0 8px;">🔥 Video teratas</h3>${(top.data || []).map(x => `<div class="adm-card">@${escapeHtml(x.username)}: ${escapeHtml((x.description || '').slice(0, 70))}<br><small style="color:var(--muted)">👁️ ${x.views} · ❤️ ${x.likes}</small></div>`).join('') || '<div class="empty-state">Tiada data</div>'}
         <h3 style="margin:18px 0 8px;">🆕 Pengguna terbaru</h3>${(newest.data || []).map(x => `<div class="adm-card">@${escapeHtml(x.username)} ${x.display_name ? '(' + escapeHtml(x.display_name) + ')' : ''} · ${fmt(x.created_at)}</div>`).join('')}`;
@@ -318,9 +324,9 @@ function listVideos() {
     }, v => `<div class="adm-card"><b>@${escapeHtml(v.username)}</b> · ${fmt(v.created_at)} ${v.hidden ? '<span class="badge bad">disembunyikan</span>' : ''}<br>
         ${escapeHtml((v.description || '').slice(0, 140))}<br><small style="color:var(--muted)">❤️ ${v.likes} · 👁️ ${v.views}</small>
         <div class="adm-actions">${(isValidVideoUrl(v.video_url) || parseEmbed(v.video_url)) ? `<button data-act="view" data-url="${escapeHtml(v.video_url)}">▶ Lihat</button>` : ''}
-        <button data-act="editcap" data-id="${v.id}" data-cap="${escapeHtml(v.description || '')}">✏️ Kapsyen</button>
+        ${isAdminRole() ? `<button data-act="editcap" data-id="${v.id}" data-cap="${escapeHtml(v.description || '')}">✏️ Kapsyen</button>` : ''}
         <button data-act="hide" data-id="${v.id}" data-v="${v.hidden ? '0' : '1'}">${v.hidden ? '👁️ Paparkan' : '🙈 Sembunyi'}</button>
-        <button class="danger" data-act="delvideo" data-id="${v.id}" data-url="${escapeHtml(v.video_url)}">🗑️ Padam</button></div></div>`, 'Tiada video');
+        ${isAdminRole() ? `<button class="danger" data-act="delvideo" data-id="${v.id}" data-url="${escapeHtml(v.video_url)}">🗑️ Padam</button>` : ''}</div></div>`, 'Tiada video');
 }
 
 // ---------- KOMEN
@@ -333,35 +339,48 @@ function listComments() {
 }
 
 // ---------- LAPORAN
+const ST_LABEL = { pending: '⏳ Menunggu', resolved: '✅ Selesai', rejected: '🚫 Ditolak' };
+const barReports = () => `<div class="adm-filter"><select class="modal-input" data-f="st">${['pending', 'resolved', 'rejected', ''].map(k =>
+    `<option value="${k}" ${F.reports.st === k ? 'selected' : ''}>${k ? ST_LABEL[k] : 'Semua'}</option>`).join('')}</select></div>`;
 function listReports() {
-    return paged((a, b) => sb.from('reports').select('id, reason, created_at, videos(id, username, description, video_url, hidden)').order('created_at', { ascending: false }).range(a, b),
-        r => { const v = r.videos; return `<div class="adm-card"><b>${escapeHtml(r.reason)}</b> · ${fmt(r.created_at)}<br>
+    return paged((a, b) => {
+        let q = sb.from('reports').select('id, reason, created_at, status, admin_note, handled_at, videos(id, username, description, video_url, hidden)').order('created_at', { ascending: false }).range(a, b);
+        if (F.reports.st) q = q.eq('status', F.reports.st);
+        return q;
+    }, r => { const v = r.videos; return `<div class="adm-card"><b>${escapeHtml(r.reason)}</b> · ${fmt(r.created_at)} · <small>${ST_LABEL[r.status] || escapeHtml(r.status)}</small><br>
             ${v ? `@${escapeHtml(v.username)}: ${escapeHtml((v.description || '').slice(0, 100))}` : '<i>Video sudah dipadam</i>'}
+            ${r.admin_note ? `<br><small style="color:var(--muted)">Nota: ${escapeHtml(r.admin_note)}</small>` : ''}
             <div class="adm-actions">${v && (isValidVideoUrl(v.video_url) || parseEmbed(v.video_url)) ? `<button data-act="view" data-url="${escapeHtml(v.video_url)}">▶ Lihat</button>` : ''}
-            ${v ? `<button data-act="hide" data-id="${v.id}" data-v="${v.hidden ? '0' : '1'}">${v.hidden ? '👁️ Paparkan' : '🙈 Sembunyi'}</button>
-            <button class="danger" data-act="delvideo" data-id="${v.id}" data-url="${escapeHtml(v.video_url)}">🗑️ Padam</button>` : ''}
-            <button data-act="ignore" data-id="${r.id}">Abaikan</button></div></div>`; }, 'Tiada laporan 🎉');
+            ${v ? `<button data-act="hide" data-id="${v.id}" data-v="${v.hidden ? '0' : '1'}">${v.hidden ? '👁️ Paparkan' : '🙈 Sembunyi'}</button>` : ''}
+            ${v && isAdminRole() ? `<button class="danger" data-act="delvideo" data-id="${v.id}" data-url="${escapeHtml(v.video_url)}">🗑️ Padam</button>` : ''}
+            ${r.status !== 'resolved' ? `<button data-act="rpt" data-id="${r.id}" data-v="resolved">✅ Selesai</button>` : ''}
+            ${r.status !== 'rejected' ? `<button data-act="rpt" data-id="${r.id}" data-v="rejected">🚫 Tolak</button>` : ''}
+            ${r.status !== 'pending' ? `<button data-act="rpt" data-id="${r.id}" data-v="pending">↩ Buka semula</button>` : ''}</div></div>`; }, 'Tiada laporan 🎉');
 }
 
 // ---------- PENGGUNA
 const barUsers = () => `<div class="adm-filter">${filterIn('users', 'q', 'Cari username...')}
-    <select class="modal-input" data-f="f"><option value="">Semua</option><option value="banned" ${F.users.f === 'banned' ? 'selected' : ''}>Disekat</option><option value="admin" ${F.users.f === 'admin' ? 'selected' : ''}>Admin</option></select></div>`;
+    <select class="modal-input" data-f="f"><option value="">Semua</option><option value="banned" ${F.users.f === 'banned' ? 'selected' : ''}>Disekat</option><option value="admin" ${F.users.f === 'admin' ? 'selected' : ''}>Staf</option></select></div>`;
 function listUsers() {
     const f = F.users, s = sanitizeSearch(f.q).toLowerCase();
     return paged((a, b) => {
         let q = sb.from('profiles').select('id, username, display_name, bio, location, avatar_url, role, banned, ban_reason, created_at').order('created_at', { ascending: false }).range(a, b);
         if (s) q = q.ilike('username', `%${s}%`);
-        if (f.f === 'banned') q = q.eq('banned', true); if (f.f === 'admin') q = q.eq('role', 'admin');
+        if (f.f === 'banned') q = q.eq('banned', true); if (f.f === 'admin') q = q.in('role', ['moderator', 'admin', 'super_admin']);
         return q;
     }, u => {
-        const self = u.id === state.currentUser.id, adm = u.role === 'admin';
+        const self = u.id === state.currentUser.id, me = ROLE_RANK[state.profile.role], tgt = ROLE_RANK[u.role] ?? 0;
+        const canAct = !self && (isSuper() || tgt < me);           // sama dengan peraturan di server
+        const canBan = canAct && (me >= 2 || tgt === 0);
+        const roleSel = isSuper() && !self ? `<select class="modal-input" data-act-role="${u.id}" data-name="${escapeHtml(u.username)}" style="width:auto;display:inline-block;">
+            ${['user', 'moderator', 'admin', 'super_admin'].map(r => `<option value="${r}" ${u.role === r ? 'selected' : ''}>${r}</option>`).join('')}</select>` : '';
         return `<div class="adm-card adm-user">${avatarHtml(u)}<div class="adm-info"><b>${escapeHtml(displayName(u))}</b> <small>@${escapeHtml(u.username)}</small>
-            ${adm ? '<span class="badge">admin</span>' : ''}${u.banned ? '<span class="badge bad">disekat</span>' : ''}<br>
+            ${ROLE_LABEL[u.role] ? `<span class="badge">${ROLE_LABEL[u.role]}</span>` : ''}${u.banned ? '<span class="badge bad">disekat</span>' : ''}<br>
             <small style="color:var(--muted)">${u.location ? '📍 ' + escapeHtml(u.location) + ' · ' : ''}Sertai ${fmt(u.created_at)}${u.ban_reason ? '<br>Sebab: ' + escapeHtml(u.ban_reason) : ''}</small>
-            <div class="adm-actions"><button data-act="edituser" data-u="${escapeHtml(JSON.stringify({ id: u.id, username: u.username, display_name: u.display_name, bio: u.bio, location: u.location, avatar_url: u.avatar_url }))}">✏️ Edit</button>
-            ${self ? '' : `<button class="${u.banned ? '' : 'danger'}" data-act="ban" data-id="${u.id}" data-v="${u.banned ? '0' : '1'}">${u.banned ? 'Nyahsekat' : '⛔ Sekat'}</button>
-            <button data-act="role" data-id="${u.id}" data-v="${adm ? 'user' : 'admin'}" data-name="${escapeHtml(u.username)}">${adm ? 'Turunkan admin' : '🛡️ Jadikan admin'}</button>
-            ${adm ? '' : `<button class="danger" data-act="deluser" data-id="${u.id}" data-name="${escapeHtml(u.username)}">🗑️ Padam akaun</button>`}`}</div></div></div>`;
+            <div class="adm-actions">${isAdminRole() ? `<button data-act="edituser" data-u="${escapeHtml(JSON.stringify({ id: u.id, username: u.username, display_name: u.display_name, bio: u.bio, location: u.location, avatar_url: u.avatar_url }))}">✏️ Edit</button>` : ''}
+            ${canBan ? `<button class="${u.banned ? '' : 'danger'}" data-act="ban" data-id="${u.id}" data-v="${u.banned ? '0' : '1'}">${u.banned ? 'Nyahsekat' : '⛔ Sekat'}</button>` : ''}
+            ${roleSel}
+            ${isAdminRole() && canAct && u.role !== 'super_admin' && (u.role !== 'admin' || isSuper()) ? `<button class="danger" data-act="deluser" data-id="${u.id}" data-name="${escapeHtml(u.username)}">🗑️ Padam akaun</button>` : ''}</div></div></div>`;
     }, 'Tiada pengguna');
 }
 
@@ -404,11 +423,11 @@ const TABS = {
     stats: { label: '📊 Ringkasan', bar: () => '', list: listStats },
     videos: { label: '🎞️ Video', bar: barVideos, list: listVideos },
     comments: { label: '💬 Komen', bar: barComments, list: listComments },
-    reports: { label: '🚩 Laporan', bar: () => '', list: listReports },
+    reports: { label: '🚩 Laporan', bar: barReports, list: listReports },
     users: { label: '👥 Pengguna', bar: barUsers, list: listUsers },
-    announce: { label: '📢 Pengumuman', bar: () => '', list: listAnnounce },
-    live: { label: '📡 Live', bar: () => '', list: listLive },
-    logs: { label: '📜 Log', bar: () => '', list: listLogs }
+    announce: { label: '📢 Pengumuman', bar: () => '', list: listAnnounce, min: 2 },
+    live: { label: '📡 Live', bar: () => '', list: listLive, min: 2 },
+    logs: { label: '📜 Log', bar: () => '', list: listLogs, min: 2 }
 };
 
 async function purgeUserFiles(uid) {
@@ -451,25 +470,23 @@ async function onAction(e) {
     let error = null, ok = true;
     if (act === 'delvideo') {
         if (!confirm('Padam video ini secara kekal?')) ok = false;
-        else { ({ error } = await sb.from('videos').delete().eq('id', id)); if (!error) { removeVideoFile(url).catch(() => {}); logAction('padam_video', id); } }
+        else { ({ error } = await sb.from('videos').delete().eq('id', id)); if (!error) removeVideoFile(url).catch(() => {}); }
     } else if (act === 'hide') {
-        ({ error } = await sb.from('videos').update({ hidden: v === '1' }).eq('id', id)); if (!error) logAction(v === '1' ? 'sembunyi_video' : 'paparkan_video', id);
+        ({ error } = await sb.rpc('staff_set_video_hidden', { p_id: id, p_hidden: v === '1' }));
     } else if (act === 'editcap') {
         const t = prompt('Kapsyen baharu:', b.dataset.cap);
         if (t === null) ok = false; else { ({ error } = await sb.from('videos').update({ description: t.slice(0, 500), title: t.slice(0, 100) }).eq('id', id)); if (!error) logAction('edit_kapsyen', id); }
     } else if (act === 'delcomment') {
-        if (!confirm('Padam komen ini?')) ok = false; else { ({ error } = await sb.from('comments').delete().eq('id', id)); if (!error) logAction('padam_komen', id); }
-    } else if (act === 'ignore') {
-        ({ error } = await sb.from('reports').delete().eq('id', id));
+        if (!confirm('Padam komen ini?')) ok = false; else ({ error } = await sb.rpc('staff_delete_comment', { p_id: id }));
+    } else if (act === 'rpt') {
+        const note = v === 'pending' ? '' : prompt(v === 'resolved' ? 'Nota tindakan (pilihan):' : 'Sebab ditolak (pilihan):', '');
+        if (note === null) ok = false; else ({ error } = await sb.rpc('staff_handle_report', { p_id: id, p_status: v, p_note: note || null }));
     } else if (act === 'ban') {
         const reason = v === '1' ? prompt('Sebab sekatan (pilihan):', '') : '';
-        if (reason === null) ok = false; else { ({ error } = await sb.from('profiles').update({ banned: v === '1', ban_reason: reason ? reason.slice(0, 200) : null }).eq('id', id)); if (!error) logAction(v === '1' ? 'sekat' : 'nyahsekat', id, reason || ''); }
-    } else if (act === 'role') {
-        if (!confirm(v === 'admin' ? `Jadikan @${name} admin?` : `Turunkan @${name} daripada admin?`)) ok = false;
-        else { ({ error } = await sb.from('profiles').update({ role: v }).eq('id', id)); if (!error) logAction('tukar_peranan', '@' + name, v); }
+        if (reason === null) ok = false; else ({ error } = await sb.rpc('staff_set_ban', { p_uid: id, p_banned: v === '1', p_reason: reason || null }));
     } else if (act === 'deluser') {
         if (prompt(`Padam akaun SECARA KEKAL beserta semua video & komen.\nTaip "${name}" untuk sahkan:`) !== name) ok = false;
-        else { await purgeUserFiles(id).catch(() => {}); ({ error } = await sb.rpc('admin_delete_user', { p_uid: id })); if (!error) logAction('padam_akaun', '@' + name); }
+        else { await purgeUserFiles(id).catch(() => {}); ({ error } = await sb.rpc('admin_delete_user', { p_uid: id })); }
     } else if (act === 'endlive') {
         if (!confirm('Tamatkan sesi ini sekarang?')) ok = false;
         else {
@@ -493,5 +510,14 @@ async function onAction(e) {
     showToast(error ? '❌ ' + (error.message || 'Gagal') : '✅ Berjaya', !!error);
     if (!error && act !== 'saveann') refresh();
 }
+
+// Tukar peranan (Super Admin sahaja; server menyemak semula)
+document.addEventListener('change', async (e) => {
+    const sel = e.target.closest('[data-act-role]'); if (!sel) return;
+    const role = sel.value;
+    if (!confirm(`Tukar peranan @${sel.dataset.name} kepada "${role}"?`)) return refresh();
+    const { error } = await sb.rpc('super_set_role', { p_uid: sel.dataset.actRole, p_role: role });
+    showToast(error ? '❌ ' + (error.message || 'Gagal') : '✅ Peranan ditukar', !!error); refresh();
+});
 
 boot();
