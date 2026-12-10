@@ -1,9 +1,10 @@
 wrangler.jsonc
 .assetsignore
-netlify.toml
 README.md
 ADMIN_V15_NOTA.md
 .git
+.github
 node_modules
 .wrangler
 *.sql
+android

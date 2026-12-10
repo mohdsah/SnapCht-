@@ -1,0 +1,2 @@
+[functions.agora-token]
+verify_jwt = true
