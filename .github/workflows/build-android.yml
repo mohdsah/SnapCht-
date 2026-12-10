@@ -71,5 +71,5 @@ jobs:
           git config user.email "github-actions@users.noreply.github.com"
           git add app/version.json
           git commit -m "version.json v$VN" || exit 0
-          git pull --rebase origin main
+          git pull --rebase --autostash origin main
           git push origin HEAD:main
