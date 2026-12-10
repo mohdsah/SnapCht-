@@ -1,8 +1,8 @@
 {
-  "versionCode": 2,
-  "versionName": "2.0",
-  "apkUrl": "",
-  "sha256": "",
-  "notes": "Isi catatan kemas kini di sini.",
+  "versionCode": 105,
+  "versionName": "3.5.5",
+  "apkUrl": "https://github.com/mohdsah/SnapCht-/releases/download/v3.5.5/SnapCht.apk",
+  "sha256": "97c188a0f950ef4e99b103be69ea301eaa13c1edd2069eda3a57873ad36662d1",
+  "notes": "Kemas kini automatik",
   "force": false
 }
